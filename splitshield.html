@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>SplitShield — Partial Password Obfuscation</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Syne:wght@400;600;700;800&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet"/>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #06070a;
+    --surface: #0e1017;
+    --surface2: #161820;
+    --border: rgba(255,255,255,0.07);
+    --border2: rgba(255,255,255,0.13);
+    --text: #f0f1f5;
+    --muted: #6b7080;
+    --accent: #5b8fff;
+    --accent2: #a78bfa;
+    --green: #34d399;
+    --red: #f87171;
+  }
+
+  body {
+    font-family: 'DM Sans', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image:
+      linear-gradient(rgba(91,143,255,0.04) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(91,143,255,0.04) 1px, transparent 1px);
+    background-size: 48px 48px;
+    pointer-events: none; z-index: 0;
+  }
+
+  .blob { position: fixed; border-radius: 50%; filter: blur(100px); opacity: 0.18; pointer-events: none; z-index: 0; }
+  .blob-1 { width: 500px; height: 500px; background: #5b8fff; top: -150px; left: -100px; }
+  .blob-2 { width: 400px; height: 400px; background: #a78bfa; bottom: -100px; right: -80px; }
+
+  .page { position: relative; z-index: 1; max-width: 680px; margin: 0 auto; padding: 0 24px 80px; }
+
+  header { padding: 56px 0 48px; text-align: center; }
+
+  .logo-mark { display: inline-flex; align-items: center; gap: 10px; margin-bottom: 28px; }
+  .logo-icon {
+    width: 38px; height: 38px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    border-radius: 10px; display: flex; align-items: center; justify-content: center;
+  }
+  .logo-icon svg { width: 20px; height: 20px; color: #fff; }
+  .logo-name { font-family: 'Syne', sans-serif; font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+
+  .chip {
+    display: inline-block; font-size: 10px; font-weight: 500; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--accent); background: rgba(91,143,255,0.12);
+    border: 1px solid rgba(91,143,255,0.25); border-radius: 20px; padding: 4px 12px; margin-bottom: 18px;
+  }
+
+  h1 {
+    font-family: 'Syne', sans-serif; font-size: clamp(32px, 5vw, 52px); font-weight: 800;
+    line-height: 1.08; letter-spacing: -0.035em; margin-bottom: 16px;
+    background: linear-gradient(135deg, #fff 30%, rgba(255,255,255,0.5));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+
+  .subtitle { font-size: 15px; line-height: 1.7; color: var(--muted); max-width: 480px; margin: 0 auto; font-weight: 300; }
+
+  /* ── DEMO CARD ── */
+  .demo-card {
+    background: var(--surface); border: 1px solid var(--border2); border-radius: 20px;
+    padding: 36px; margin: 0 auto 40px; position: relative; overflow: hidden;
+  }
+  .demo-card::before {
+    content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(91,143,255,0.5), rgba(167,139,250,0.5), transparent);
+  }
+  .demo-label { font-size: 11px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin-bottom: 14px; }
+
+  /* ── FIELD WRAPPER ── */
+  .field-wrap {
+    display: flex; align-items: stretch;
+    background: var(--surface2); border: 1px solid var(--border2);
+    border-radius: 12px; overflow: hidden; height: 56px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .field-wrap.focused {
+    border-color: rgba(91,143,255,0.4);
+    box-shadow: 0 0 0 3px rgba(91,143,255,0.08);
+  }
+
+  .field-lock {
+    width: 46px; display: flex; align-items: center; justify-content: center;
+    color: var(--muted); flex-shrink: 0;
+  }
+  .field-lock svg { width: 16px; height: 16px; }
+
+  /* ── PASSWORD AREA: hidden input + visual display ── */
+  .pw-area {
+    flex: 1; position: relative; display: flex; align-items: center; min-width: 0; cursor: text; overflow: hidden;
+  }
+
+  /*
+    The hidden input sits exactly over the pw-area so clicks land on it.
+    It's invisible — all visuals come from pw-display.
+    type="text" so the browser doesn't interfere with our custom masking.
+  */
+  .hidden-input {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    opacity: 0;
+    font-family: 'DM Mono', monospace; font-size: 16px;
+    border: none; outline: none; background: transparent;
+    color: transparent; caret-color: transparent;
+    padding: 0 4px; cursor: text; z-index: 2;
+  }
+
+  /* Visual layer */
+  .pw-display {
+    position: relative; z-index: 1;
+    font-family: 'DM Mono', monospace; font-size: 16px;
+    white-space: nowrap; overflow: hidden;
+    display: flex; align-items: center;
+    padding: 0 8px;
+    pointer-events: none; user-select: none;
+    width: 100%;
+  }
+
+  .pw-display .seg-left   { color: var(--accent);  letter-spacing: 0.06em; }
+  .pw-display .seg-right  { color: var(--accent2); letter-spacing: 0.06em; }
+  .pw-display .seg-plain  { color: var(--text);    letter-spacing: 0.06em; }
+  .pw-display .seg-dots   { color: var(--muted);   letter-spacing: 0.16em; }
+  .pw-display .seg-div    { color: rgba(255,255,255,0.18); margin: 0 4px; font-size: 14px; }
+  .pw-display .placeholder { color: var(--muted); letter-spacing: 0.04em; font-size: 14px; }
+
+  .fake-caret {
+    display: inline-block; width: 2px; height: 1.1em;
+    background: var(--accent); margin-left: 1px; vertical-align: middle;
+    animation: blink 1s step-end infinite;
+  }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+
+  /* ── EYE BUTTONS ── */
+  .eye-zone { display: flex; border-left: 1px solid var(--border); flex-shrink: 0; }
+
+  .eye-btn {
+    width: 58px; height: 56px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+    cursor: pointer; background: transparent; border: none; color: var(--muted);
+    transition: background 0.15s, color 0.15s;
+  }
+  .eye-btn + .eye-btn { border-left: 1px solid var(--border); }
+  .eye-btn:hover { background: rgba(255,255,255,0.04); color: var(--text); }
+  .eye-btn.active-left  { color: var(--accent);  background: rgba(91,143,255,0.1); }
+  .eye-btn.active-right { color: var(--accent2); background: rgba(167,139,250,0.1); }
+  .eye-btn svg { width: 28px; height: 18px; overflow: visible; }
+  .btn-label { font-size: 9px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1; }
+
+  /* ── TOGGLE ROW ── */
+  .toggle-row {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-top: 18px; padding: 12px 16px;
+    background: var(--surface2); border: 1px solid var(--border); border-radius: 10px;
+  }
+  .toggle-info { display: flex; align-items: center; gap: 10px; }
+  .toggle-info svg { width: 15px; height: 15px; color: var(--muted); flex-shrink: 0; }
+  .toggle-info-text { font-size: 13px; color: var(--muted); }
+  .toggle-info-text strong { color: var(--text); font-weight: 500; }
+
+  .switch { position: relative; width: 44px; height: 24px; cursor: pointer; flex-shrink: 0; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch-track {
+    position: absolute; inset: 0; background: rgba(255,255,255,0.1);
+    border-radius: 12px; border: 1px solid var(--border2); transition: background 0.2s, border-color 0.2s;
+  }
+  .switch input:checked + .switch-track { background: var(--accent); border-color: var(--accent); }
+  .switch-thumb {
+    position: absolute; top: 3px; left: 3px; width: 16px; height: 16px;
+    background: #fff; border-radius: 50%; transition: transform 0.2s; box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+  }
+  .switch input:checked + .switch-track .switch-thumb { transform: translateX(20px); }
+
+  /* ── STATUS BAR ── */
+  .status-bar {
+    display: flex; align-items: center; gap: 10px;
+    margin-top: 14px; padding: 9px 14px; border-radius: 8px; font-size: 12px;
+    background: rgba(255,255,255,0.03); border: 1px solid var(--border);
+  }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; transition: background 0.3s; }
+  .status-text { color: var(--muted); }
+  .status-mode { font-family: 'DM Mono', monospace; font-size: 11px; transition: color 0.3s; }
+
+  /* ── SECTIONS ── */
+  .section-title { font-family: 'Syne', sans-serif; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 20px; color: var(--text); }
+
+  .cards-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 40px; }
+  @media (max-width: 560px) { .cards-grid { grid-template-columns: 1fr; } }
+
+  .info-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 22px; transition: border-color 0.2s, transform 0.2s; }
+  .info-card:hover { border-color: var(--border2); transform: translateY(-2px); }
+  .info-card .num { font-family: 'Syne', sans-serif; font-size: 36px; font-weight: 800; line-height: 1; margin-bottom: 10px; letter-spacing: -0.04em; }
+  .num-1 { color: var(--accent); } .num-2 { color: var(--accent2); } .num-3 { color: var(--green); }
+  .info-card h3 { font-family: 'Syne', sans-serif; font-size: 14px; font-weight: 600; margin-bottom: 6px; color: var(--text); }
+  .info-card p { font-size: 12px; line-height: 1.6; color: var(--muted); }
+
+  .vis-demo { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 24px; margin-bottom: 40px; font-family: 'DM Mono', monospace; }
+  .vis-row { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .vis-row:last-child { border-bottom: none; }
+  .vis-tag { font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); width: 76px; flex-shrink: 0; font-family: 'DM Sans', sans-serif; }
+  .vis-pw { font-size: 14px; letter-spacing: 0.08em; flex: 1; }
+  .vis-clear { color: var(--text); } .vis-mask { color: var(--muted); }
+  .vis-left-reveal { color: var(--accent); } .vis-right-reveal { color: var(--accent2); }
+  .vis-divider { color: rgba(255,255,255,0.15); margin: 0 2px; }
+
+  .compare-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 40px; }
+  @media (max-width: 560px) { .compare-grid { grid-template-columns: 1fr; } }
+  .compare-card { border-radius: 14px; padding: 18px; border: 1px solid var(--border); background: var(--surface); }
+  .compare-card.highlight { border-color: rgba(91,143,255,0.35); background: rgba(91,143,255,0.06); }
+  .ctag { font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 600; padding: 3px 9px; border-radius: 20px; display: inline-block; margin-bottom: 12px; }
+  .ctag-gray { color: var(--muted); background: rgba(255,255,255,0.05); }
+  .ctag-blue { color: var(--accent); background: rgba(91,143,255,0.15); }
+  .ctag-green { color: var(--muted); background: rgba(255,255,255,0.05); }
+  .compare-card h4 { font-family: 'Syne', sans-serif; font-size: 14px; font-weight: 600; margin-bottom: 6px; color: var(--text); }
+  .compare-card p { font-size: 12px; color: var(--muted); line-height: 1.6; margin-bottom: 12px; }
+  .pros-cons { display: flex; flex-direction: column; gap: 5px; }
+  .pro, .con { font-size: 11px; display: flex; align-items: flex-start; gap: 5px; color: var(--muted); line-height: 1.4; }
+  .pro::before { content: '+'; color: var(--green); font-weight: 700; flex-shrink: 0; }
+  .con::before { content: '−'; color: var(--red); font-weight: 700; flex-shrink: 0; }
+
+  .research-note { display: flex; align-items: flex-start; gap: 14px; padding: 16px 18px; background: rgba(167,139,250,0.06); border: 1px solid rgba(167,139,250,0.2); border-radius: 12px; margin-bottom: 40px; }
+  .research-note svg { width: 17px; height: 17px; color: var(--accent2); flex-shrink: 0; margin-top: 2px; }
+  .research-note p { font-size: 13px; line-height: 1.7; color: var(--muted); }
+  .research-note strong { color: var(--text); }
+
+  footer { text-align: center; padding: 28px 0 0; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+  .fade-up { animation: fadeUp 0.6s ease both; }
+  .delay-1 { animation-delay: 0.1s; } .delay-2 { animation-delay: 0.2s; } .delay-3 { animation-delay: 0.3s; }
+</style>
+</head>
+<body>
+
+<div class="blob blob-1"></div>
+<div class="blob blob-2"></div>
+
+<div class="page">
+
+  <header class="fade-up">
+    <div class="logo-mark">
+      <div class="logo-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
+        </svg>
+      </div>
+      <span class="logo-name">SplitShield</span>
+    </div>
+    <div class="chip">Research Prototype</div>
+    <h1>Half-reveal<br/>password input</h1>
+    <p class="subtitle">An obfuscation method that lets users verify either half of their password independently — reducing both errors and shoulder-surfing risk.</p>
+  </header>
+
+  <!-- LIVE DEMO -->
+  <div class="demo-card fade-up delay-1">
+    <div class="demo-label">Interactive demo</div>
+
+    <div class="field-wrap" id="fieldWrap">
+      <div class="field-lock">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+        </svg>
+      </div>
+
+      <div class="pw-area" id="pwArea">
+        <input id="hiddenInput" class="hidden-input" type="text"
+          value="MySecret@2024"
+          autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"/>
+        <div class="pw-display" id="pwDisplay"></div>
+      </div>
+
+      <div class="eye-zone">
+        <button class="eye-btn" id="btnLeft" title="Toggle left half">
+          <svg viewBox="0 0 28 18" fill="none" id="svgLeft"></svg>
+          <span class="btn-label">Left</span>
+        </button>
+        <button class="eye-btn" id="btnRight" title="Toggle right half">
+          <svg viewBox="0 0 28 18" fill="none" id="svgRight"></svg>
+          <span class="btn-label">Right</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="toggle-row">
+      <div class="toggle-info">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
+        </svg>
+        <span class="toggle-info-text"><strong>Show full password</strong> — reveal all characters at once</span>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="showAllToggle">
+        <div class="switch-track"><div class="switch-thumb"></div></div>
+      </label>
+    </div>
+
+    <div class="status-bar">
+      <div class="status-dot" id="statusDot"></div>
+      <span class="status-text">Mode: </span>
+      <span class="status-mode" id="statusMode"></span>
+    </div>
+  </div>
+
+  <!-- HOW IT WORKS -->
+  <div class="fade-up delay-2">
+    <div class="section-title">How it works</div>
+    <div class="cards-grid">
+      <div class="info-card">
+        <div class="num num-1">01</div>
+        <h3>Split at midpoint</h3>
+        <p>The password is divided at its midpoint into two equal halves, each independently controllable.</p>
+      </div>
+      <div class="info-card">
+        <div class="num num-2">02</div>
+        <h3>Selective reveal</h3>
+        <p>Two eye icons let you peek at either the left or right half — without exposing the full password.</p>
+      </div>
+      <div class="info-card">
+        <div class="num num-3">03</div>
+        <h3>Verify safely</h3>
+        <p>Confirm each segment separately. A shoulder-surfer sees at most half the password at any moment.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- VISUAL REPRESENTATION -->
+  <div class="fade-up delay-2">
+    <div class="section-title">Visual representation</div>
+    <div class="vis-demo">
+      <div class="vis-row">
+        <span class="vis-tag">Masked</span>
+        <span class="vis-pw vis-mask">••••••••••••••</span>
+      </div>
+      <div class="vis-row">
+        <span class="vis-tag">Left half</span>
+        <span class="vis-pw">
+          <span class="vis-left-reveal">MySecr</span><span class="vis-divider">|</span><span class="vis-mask">••••••••</span>
+        </span>
+      </div>
+      <div class="vis-row">
+        <span class="vis-tag">Right half</span>
+        <span class="vis-pw">
+          <span class="vis-mask">••••••</span><span class="vis-divider">|</span><span class="vis-right-reveal">et@2024</span>
+        </span>
+      </div>
+      <div class="vis-row">
+        <span class="vis-tag">Full</span>
+        <span class="vis-pw vis-clear">MySecret@2024</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- COMPARISON -->
+  <div class="fade-up delay-3">
+    <div class="section-title">Method comparison</div>
+    <div class="compare-grid">
+      <div class="compare-card">
+        <span class="ctag ctag-gray">Condition 1</span>
+        <h4>Fully masked</h4>
+        <p>All characters hidden. Safest against shoulder-surfing but highest error rate.</p>
+        <div class="pros-cons">
+          <span class="pro">Maximum privacy</span>
+          <span class="con">High typo rate</span>
+          <span class="con">No verification</span>
+        </div>
+      </div>
+      <div class="compare-card highlight">
+        <span class="ctag ctag-blue">Condition 3 · Proposed</span>
+        <h4>Partial reveal</h4>
+        <p>SplitShield method — selective half-reveal balances error-checking with shoulder-surf resistance.</p>
+        <div class="pros-cons">
+          <span class="pro">Half exposed at once</span>
+          <span class="pro">Verify in segments</span>
+          <span class="pro">Adaptable to context</span>
+        </div>
+      </div>
+      <div class="compare-card">
+        <span class="ctag ctag-green">Condition 2</span>
+        <h4>Fully visible</h4>
+        <p>All characters shown. Lowest error rate but complete exposure to observers.</p>
+        <div class="pros-cons">
+          <span class="pro">Easy to verify</span>
+          <span class="con">Full exposure risk</span>
+          <span class="con">Privacy concerns</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="research-note fade-up delay-3">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+    </svg>
+    <p><strong>Research hypothesis:</strong> Partial obfuscation may offer a meaningful middle ground between usability and security. By exposing only one segment at a time, a shoulder-surfer observing a single peek gains at most 50% of the credential — while the user retains the ability to catch typos in either half independently. This demo is part of a study comparing <strong>three conditions</strong> of password visibility.</p>
+  </div>
+
+  <footer>
+    <p>SplitShield — Partial Password Obfuscation Demo &nbsp;·&nbsp; Research Prototype</p>
+  </footer>
+</div>
+
+<script>
+  const DOT = '•';
+  let revealLeft = false, revealRight = false, revealAll = false, isFocused = false;
+
+  const hiddenInput   = document.getElementById('hiddenInput');
+  const pwDisplay     = document.getElementById('pwDisplay');
+  const fieldWrap     = document.getElementById('fieldWrap');
+  const btnLeft       = document.getElementById('btnLeft');
+  const btnRight      = document.getElementById('btnRight');
+  const svgLeft       = document.getElementById('svgLeft');
+  const svgRight      = document.getElementById('svgRight');
+  const statusDot     = document.getElementById('statusDot');
+  const statusMode    = document.getElementById('statusMode');
+  const showAllToggle = document.getElementById('showAllToggle');
+
+  function esc(s) {
+    return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  // ── EYE SVG ─────────────────────────────────────────────────
+  // viewBox="0 0 28 18". Left eye occupies x 0-28 centered at ~10; right at ~18.
+  // "Open" = eyelids + iris + pupil. "Closed" = eyelids squeezed shut.
+  function drawEye(el, side, open) {
+    const isLeft = side === 'left';
+    // anchor points: eye spans from xa to xb, iris at xc
+    const xa = isLeft ?  0 : 8;
+    const xb = isLeft ? 20 : 28;
+    const xc = isLeft ? 10 : 18;
+    const yc = 9;
+
+    const topArc    = `M${xa},${yc} Q${xc},1 ${xb},${yc}`;
+    const botArcOpen= `M${xa},${yc} Q${xc},17 ${xb},${yc}`;
+    const botArcShut= `M${xa},${yc} Q${xc},12 ${xb},${yc}`;
+
+    let inner = '';
+    inner += `<path d="${topArc}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/>`;
+
+    if (open) {
+      inner += `<path d="${botArcOpen}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/>`;
+      inner += `<circle cx="${xc}" cy="${yc}" r="3.8" stroke="currentColor" stroke-width="1.6" fill="none"/>`;
+      inner += `<circle cx="${xc}" cy="${yc}" r="1.8" fill="currentColor"/>`;
+      // small highlight glint
+      inner += `<circle cx="${xc+1.2}" cy="${yc-1.4}" r="0.8" fill="currentColor" opacity="0.5"/>`;
+    } else {
+      inner += `<path d="${botArcShut}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/>`;
+      // closed lashes hint
+      const lashY = yc + 3;
+      inner += `<line x1="${xc-4}" y1="${lashY}" x2="${xc-3}" y2="${lashY+2}" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity="0.5"/>`;
+      inner += `<line x1="${xc}"   y1="${lashY}" x2="${xc}"   y2="${lashY+2.5}" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity="0.5"/>`;
+      inner += `<line x1="${xc+4}" y1="${lashY}" x2="${xc+3}" y2="${lashY+2}" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity="0.5"/>`;
+    }
+
+    el.innerHTML = inner;
+  }
+
+  // ── RENDER ───────────────────────────────────────────────────
+  function render() {
+    const pw  = hiddenInput.value;
+    const len = pw.length;
+    const mid = Math.ceil(len / 2);
+    const lp  = pw.slice(0, mid);
+    const rp  = pw.slice(mid);
+
+    let html = '';
+
+    if (len === 0) {
+      html = `<span class="placeholder">Type your password…</span>`;
+    } else if (revealAll) {
+      html = `<span class="seg-plain">${esc(pw)}</span>`;
+    } else {
+      // Left half
+      if (revealLeft) {
+        html += `<span class="seg-left">${esc(lp)}</span>`;
+      } else {
+        html += `<span class="seg-dots">${DOT.repeat(lp.length)}</span>`;
+      }
+
+      // Divider only when both halves exist
+      if (lp.length > 0 && rp.length > 0) {
+        html += `<span class="seg-div">|</span>`;
+      }
+
+      // Right half
+      if (revealRight) {
+        html += `<span class="seg-right">${esc(rp)}</span>`;
+      } else {
+        html += `<span class="seg-dots">${DOT.repeat(rp.length)}</span>`;
+      }
+    }
+
+    if (isFocused) html += `<span class="fake-caret"></span>`;
+
+    pwDisplay.innerHTML = html;
+
+    // Eye states: open = that half is currently revealed
+    const lOpen = revealLeft  && !revealAll;
+    const rOpen = revealRight && !revealAll;
+    btnLeft.classList.toggle('active-left',  lOpen);
+    btnRight.classList.toggle('active-right', rOpen);
+    drawEye(svgLeft,  'left',  lOpen);
+    drawEye(svgRight, 'right', rOpen);
+
+    // Status
+    if (revealAll) {
+      setStatus('#a78bfa', 'FULLY VISIBLE');
+    } else if (!revealLeft && !revealRight) {
+      setStatus('var(--muted)', 'FULLY MASKED');
+    } else if (revealLeft && revealRight) {
+      setStatus('var(--green)', 'BOTH HALVES VISIBLE');
+    } else if (revealLeft) {
+      setStatus('var(--accent)', 'LEFT HALF REVEALED');
+    } else {
+      setStatus('var(--accent2)', 'RIGHT HALF REVEALED');
+    }
+  }
+
+  function setStatus(color, text) {
+    statusDot.style.background = color;
+    statusMode.style.color     = color;
+    statusMode.textContent      = text;
+  }
+
+  // ── EVENTS ───────────────────────────────────────────────────
+  btnLeft.addEventListener('click', () => {
+    if (revealAll) return;
+    revealLeft = !revealLeft;
+    render();
+    hiddenInput.focus();
+  });
+
+  btnRight.addEventListener('click', () => {
+    if (revealAll) return;
+    revealRight = !revealRight;
+    render();
+    hiddenInput.focus();
+  });
+
+  showAllToggle.addEventListener('change', () => {
+    revealAll = showAllToggle.checked;
+    if (revealAll) { revealLeft = false; revealRight = false; }
+    render();
+    hiddenInput.focus();
+  });
+
+  hiddenInput.addEventListener('input', render);
+
+  hiddenInput.addEventListener('focus', () => {
+    isFocused = true;
+    fieldWrap.classList.add('focused');
+    render();
+  });
+
+  hiddenInput.addEventListener('blur', () => {
+    isFocused = false;
+    fieldWrap.classList.remove('focused');
+    render();
+  });
+
+  document.getElementById('pwArea').addEventListener('click', () => hiddenInput.focus());
+
+  // ── INIT ─────────────────────────────────────────────────────
+  render();
+</script>
+</body>
+</html>
